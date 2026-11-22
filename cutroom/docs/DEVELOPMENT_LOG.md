@@ -18,3 +18,11 @@
 ## Phase 5
 - Implemented TimelineClip, TimelineEditorEngine, and TimelineHistory with unit tests.
 - Wired Studio Trim/Split tool trays and top-bar Undo/Redo buttons.
+
+## Phase 6
+- Implemented native BitmapFactory image overlays and secondary ExoPlayer V2 PiP composition in `:feature:editor`.
+- Added OverlayEngineTest unit tests and verified offline debug build.
+
+## Phase 7
+- Implemented ColourGradeState, ColourPresets, and ColourEffectBuilder (Contrast, HslAdjustment, RgbAdjustment) with unit tests.
+- Connected live ColourStudioTray and Vignette/Fade preview overlays in `:feature:editor`.

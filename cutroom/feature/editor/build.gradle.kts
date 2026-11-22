@@ -19,6 +19,7 @@ android {
 dependencies {
     implementation(project(":core:design"))
     implementation(project(":core:media"))
+    implementation(project(":core:rendering"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))

@@ -15,5 +15,6 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:media"))
     implementation(libs.androidx.core.ktx)
 }

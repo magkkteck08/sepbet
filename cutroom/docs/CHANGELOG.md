@@ -18,3 +18,11 @@
 ## [0.5.0] - Phase 5
 - Built non-destructive TimelineEditorEngine (Trim Start/End, Split at Playhead, Duplicate, Delete, Reorder) and TimelineHistory (Undo/Redo) in `:core:media`.
 - Connected Media3 ClippingConfiguration in StudioScreen so all trims and splits play back immediately.
+
+## [0.6.0] - Phase 6
+- Added ImageOverlayItem, PipVideoOverlayItem, and OverlayEngine in `:core:media`.
+- Wired live image/logo overlays (position, scale, duration, fade, subtle zoom) and synced V2 PiP video playback in StudioScreen.
+
+## [0.7.0] - Phase 7
+- Built Colour Studio in `:core:rendering` with 12 manual controls, 10 editable presets, and Media3 GPU Effect builder.
+- Wired live preset chips, manual adjustment sliders, and real-time ExoPlayer GPU grading in StudioScreen.
