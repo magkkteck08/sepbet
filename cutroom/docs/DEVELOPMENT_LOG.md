@@ -14,3 +14,7 @@
 ## Phase 4
 - Connected `:feature:editor` to `:core:media` (Media3 ExoPlayer + PlayerView) with strict DisposableEffect lifecycle release.
 - Added TimecodeFormatter unit tests and verified offline debug build.
+
+## Phase 5
+- Implemented TimelineClip, TimelineEditorEngine, and TimelineHistory with unit tests.
+- Wired Studio Trim/Split tool trays and top-bar Undo/Redo buttons.

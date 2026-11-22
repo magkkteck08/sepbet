@@ -59,9 +59,11 @@ import androidx.media3.ui.PlayerView
 import com.cutroom.studio.core.design.CutroomColors
 import com.cutroom.studio.core.design.CutroomIcons
 import com.cutroom.studio.core.design.CutroomOptionChip
-import com.cutroom.studio.core.media.ImportedMediaClip
 import com.cutroom.studio.core.media.MediaMetadataHelper
 import com.cutroom.studio.core.media.TimecodeFormatter
+import com.cutroom.studio.core.media.TimelineClip
+import com.cutroom.studio.core.media.TimelineEditorEngine
+import com.cutroom.studio.core.media.TimelineHistory
 import kotlinx.coroutines.delay
 
 enum class StudioTool(val label: String, val icon: ImageVector) {
@@ -92,7 +94,9 @@ fun StudioScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    var videoClips by remember { mutableStateOf<List<ImportedMediaClip>>(emptyList()) }
+    var videoClips by remember { mutableStateOf<List<TimelineClip>>(emptyList()) }
+    val history = remember { TimelineHistory<List<TimelineClip>>() }
+    var historyVersion by remember { mutableIntStateOf(0) }
     var selectedClipIndex by remember { mutableIntStateOf(0) }
     var isPlaying by remember { mutableStateOf(false) }
     var positionMs by remember { mutableLongStateOf(0L) }
@@ -105,6 +109,18 @@ fun StudioScreen(
         ExoPlayer.Builder(context).build().apply {
             repeatMode = Player.REPEAT_MODE_OFF
         }
+    }
+
+    fun commitEdit(next: List<TimelineClip>, message: String, nextSelected: Int = selectedClipIndex) {
+        if (next == videoClips) {
+            statusBanner = "Move playhead inside clip first"
+            return
+        }
+        history.record(videoClips)
+        historyVersion++
+        videoClips = next
+        selectedClipIndex = if (next.isEmpty()) 0 else nextSelected.coerceIn(0, next.lastIndex)
+        statusBanner = message
     }
 
     DisposableEffect(exoPlayer) {
@@ -137,9 +153,22 @@ fun StudioScreen(
             positionMs = 0L
             durationMs = 0L
         } else {
-            exoPlayer.setMediaItems(videoClips.map { MediaItem.fromUri(it.uri) })
+            val items = videoClips.map { clip ->
+                MediaItem.Builder()
+                    .setUri(clip.uri)
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(clip.trimStartMs)
+                            .setEndPositionMs(clip.trimEndMs)
+                            .build()
+                    )
+                    .build()
+            }
+            val targetIdx = selectedClipIndex.coerceIn(0, items.lastIndex)
+            exoPlayer.setMediaItems(items, targetIdx, 0L)
             exoPlayer.prepare()
-            durationMs = videoClips.first().durationMs
+            positionMs = 0L
+            durationMs = videoClips[targetIdx].effectiveDurationMs
         }
     }
 
@@ -160,16 +189,40 @@ fun StudioScreen(
                 runCatching {
                     context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                MediaMetadataHelper.inspect(context, uri)
+                TimelineClip.fromImported(MediaMetadataHelper.inspect(context, uri))
             }
-            videoClips = videoClips + imported
-            statusBanner = "Imported ${imported.size} clip(s)"
+            commitEdit(videoClips + imported, "Imported ${imported.size} clip(s)", videoClips.size)
         }
     }
 
     fun openMediaPicker() {
         mediaPickerLauncher.launch(arrayOf("video/*"))
     }
+
+    fun handleToolAction(tool: StudioTool, action: String) {
+        if (videoClips.isEmpty()) {
+            statusBanner = "Import a video clip first"
+            return
+        }
+        val idx = selectedClipIndex.coerceIn(0, videoClips.lastIndex)
+        when (tool) {
+            StudioTool.TRIM -> when (action) {
+                "Trim Start" -> commitEdit(TimelineEditorEngine.trimStartToPlayhead(videoClips, idx, positionMs), "Trimmed start at ${TimecodeFormatter.formatMs(positionMs)}")
+                "Trim End" -> commitEdit(TimelineEditorEngine.trimEndToPlayhead(videoClips, idx, positionMs), "Trimmed end at ${TimecodeFormatter.formatMs(positionMs)}")
+                "Duplicate" -> commitEdit(TimelineEditorEngine.duplicateClip(videoClips, idx), "Duplicated clip", idx + 1)
+                "Delete" -> commitEdit(TimelineEditorEngine.deleteClip(videoClips, idx), "Deleted clip", (idx - 1).coerceAtLeast(0))
+            }
+            StudioTool.SPLIT -> when (action) {
+                "Split at Playhead" -> commitEdit(TimelineEditorEngine.splitAtPlayhead(videoClips, idx, positionMs), "Split clip at ${TimecodeFormatter.formatMs(positionMs)}", idx)
+                "Move Left" -> commitEdit(TimelineEditorEngine.moveClip(videoClips, idx, idx - 1), "Moved clip left", (idx - 1).coerceAtLeast(0))
+                "Move Right" -> commitEdit(TimelineEditorEngine.moveClip(videoClips, idx, idx + 1), "Moved clip right", (idx + 1).coerceAtMost(videoClips.lastIndex))
+            }
+            else -> statusBanner = "$action wires in upcoming phase"
+        }
+    }
+
+    val canUndo = historyVersion >= 0 && history.canUndo
+    val canRedo = historyVersion >= 0 && history.canRedo
 
     Column(
         modifier = Modifier
@@ -182,38 +235,64 @@ fun StudioScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(CutroomColors.CharcoalSurface)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                 Box(
-                    modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onBack),
+                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).clickable(onClick = onBack),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(imageVector = CutroomIcons.Back, contentDescription = "Back", tint = CutroomColors.TextPrimary, modifier = Modifier.size(20.dp))
                 }
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(text = projectName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(
+                    modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).clickable(enabled = canUndo) {
+                        history.undo(videoClips)?.let { prev ->
+                            videoClips = prev
+                            selectedClipIndex = if (prev.isEmpty()) 0 else selectedClipIndex.coerceIn(0, prev.lastIndex)
+                            historyVersion++
+                            statusBanner = "Undone"
+                        }
+                    },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(imageVector = CutroomIcons.Undo, contentDescription = "Undo", tint = if (canUndo) CutroomColors.TextPrimary else CutroomColors.TextMuted.copy(alpha = 0.4f), modifier = Modifier.size(18.dp))
+                }
+                Box(
+                    modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).clickable(enabled = canRedo) {
+                        history.redo(videoClips)?.let { next ->
+                            videoClips = next
+                            selectedClipIndex = if (next.isEmpty()) 0 else selectedClipIndex.coerceIn(0, next.lastIndex)
+                            historyVersion++
+                            statusBanner = "Redone"
+                        }
+                    },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(imageVector = CutroomIcons.Redo, contentDescription = "Redo", tint = if (canRedo) CutroomColors.TextPrimary else CutroomColors.TextMuted.copy(alpha = 0.4f), modifier = Modifier.size(18.dp))
+                }
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .background(CutroomColors.CharcoalElevated)
                         .clickable { openMediaPicker() }
-                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                        .padding(horizontal = 9.dp, vertical = 7.dp)
                 ) {
-                    Text(text = "+ Import", color = CutroomColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(text = "+ Clip", color = CutroomColors.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 }
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .background(CutroomColors.AccentGold)
                         .clickable { statusBanner = "Export Engine (Media3 Transformer) wires in Phase 11." }
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
                 ) {
-                    Text(text = "Export", color = CutroomColors.CanvasBlack, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(text = "Export", color = CutroomColors.CanvasBlack, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -335,7 +414,7 @@ fun StudioScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(205.dp)
+                .height(200.dp)
                 .background(CutroomColors.CharcoalBackground)
         ) {
             Column(
@@ -367,7 +446,7 @@ fun StudioScreen(
                         } else {
                             videoClips.forEachIndexed { index, clip ->
                                 val selected = index == selectedClipIndex
-                                val widthDp = ((clip.durationMs / 1000L).coerceIn(4L, 40L) * 8).toInt().coerceIn(90, 260)
+                                val widthDp = ((clip.effectiveDurationMs / 1000L).coerceIn(3L, 40L) * 8).toInt().coerceIn(84, 260)
                                 Box(
                                     modifier = Modifier
                                         .width(widthDp.dp)
@@ -379,12 +458,13 @@ fun StudioScreen(
                                             selectedClipIndex = index
                                             exoPlayer.seekTo(index, 0L)
                                             positionMs = 0L
+                                            durationMs = clip.effectiveDurationMs
                                         }
                                         .padding(horizontal = 8.dp),
                                     contentAlignment = Alignment.CenterStart
                                 ) {
                                     Text(
-                                        text = "${clip.displayName} (${TimecodeFormatter.formatMs(clip.durationMs)})",
+                                        text = "${clip.displayName} (${TimecodeFormatter.formatMs(clip.effectiveDurationMs)})",
                                         color = CutroomColors.TextPrimary,
                                         fontSize = 10.sp,
                                         maxLines = 1,
@@ -417,7 +497,11 @@ fun StudioScreen(
 
         activeTool?.let { tool ->
             HorizontalDivider(color = CutroomColors.BorderSubtle)
-            StudioToolTray(tool = tool, onDismiss = { activeTool = null })
+            StudioToolTray(
+                tool = tool,
+                onAction = { action -> handleToolAction(tool, action) },
+                onDismiss = { activeTool = null }
+            )
         }
 
         HorizontalDivider(color = CutroomColors.BorderSubtle)
@@ -454,10 +538,14 @@ fun StudioScreen(
 }
 
 @Composable
-private fun StudioToolTray(tool: StudioTool, onDismiss: () -> Unit) {
+private fun StudioToolTray(
+    tool: StudioTool,
+    onAction: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
     val options = when (tool) {
         StudioTool.TRIM -> listOf("Trim Start", "Trim End", "Duplicate", "Delete")
-        StudioTool.SPLIT -> listOf("Split at Playhead", "Merge Next", "Reorder")
+        StudioTool.SPLIT -> listOf("Split at Playhead", "Move Left", "Move Right")
         StudioTool.AUDIO -> listOf("Import Music", "Record Voiceover", "Volume", "Fade In/Out", "Ducking")
         StudioTool.TEXT -> listOf("Title", "Subtitle", "Brand Intro", "Brand Outro", "Logo Watermark")
         StudioTool.IMAGES -> listOf("Insert Between", "Overlay PiP", "Duration", "Fade", "Subtle Zoom")
@@ -465,7 +553,6 @@ private fun StudioToolTray(tool: StudioTool, onDismiss: () -> Unit) {
         StudioTool.TRANSITIONS -> listOf("Fade", "Cross Dissolve", "Slide", "Zoom", "Wipe", "Simple Push")
         StudioTool.EFFECTS -> listOf("Blur", "BG Blur", "Vignette", "Basic Zoom", "Slow Mo", "Fast Mo", "Freeze Frame")
     }
-    var selectedItem by remember(tool) { mutableStateOf(options.first()) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -479,7 +566,7 @@ private fun StudioToolTray(tool: StudioTool, onDismiss: () -> Unit) {
         Spacer(modifier = Modifier.height(8.dp))
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             options.forEach { opt ->
-                CutroomOptionChip(label = opt, selected = selectedItem == opt, onClick = { selectedItem = opt })
+                CutroomOptionChip(label = opt, selected = false, onClick = { onAction(opt) })
             }
         }
     }

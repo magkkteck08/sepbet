@@ -14,3 +14,7 @@
 ## [0.4.0] - Phase 4
 - Added non-destructive SAF video import and MediaMetadataHelper in `:core:media`.
 - Mounted live Media3 ExoPlayer inside Studio preview canvas with custom scrubber, play/pause, timecode, and multi-clip V1 timeline.
+
+## [0.5.0] - Phase 5
+- Built non-destructive TimelineEditorEngine (Trim Start/End, Split at Playhead, Duplicate, Delete, Reorder) and TimelineHistory (Undo/Redo) in `:core:media`.
+- Connected Media3 ClippingConfiguration in StudioScreen so all trims and splits play back immediately.
