@@ -10,3 +10,7 @@
 ## Phase 3
 - Implemented ScreenRecordService, RecordingConfig, RecordingStateManager, and DeviceRecordingCapabilities in `:core:recording`.
 - Wired RecorderScreen runtime permissions, MediaProjection consent launcher, and live recording controls.
+
+## Phase 4
+- Connected `:feature:editor` to `:core:media` (Media3 ExoPlayer + PlayerView) with strict DisposableEffect lifecycle release.
+- Added TimecodeFormatter unit tests and verified offline debug build.

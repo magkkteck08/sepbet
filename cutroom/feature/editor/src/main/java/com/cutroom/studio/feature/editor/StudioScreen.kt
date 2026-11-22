@@ -1,7 +1,11 @@
 package com.cutroom.studio.feature.editor
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -24,10 +28,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,13 +46,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import com.cutroom.studio.core.design.CutroomColors
 import com.cutroom.studio.core.design.CutroomIcons
 import com.cutroom.studio.core.design.CutroomOptionChip
+import com.cutroom.studio.core.media.ImportedMediaClip
+import com.cutroom.studio.core.media.MediaMetadataHelper
+import com.cutroom.studio.core.media.TimecodeFormatter
+import kotlinx.coroutines.delay
 
 enum class StudioTool(val label: String, val icon: ImageVector) {
     TRIM("Trim", CutroomIcons.Trim),
@@ -55,16 +75,15 @@ enum class StudioTool(val label: String, val icon: ImageVector) {
     EFFECTS("Effects", CutroomIcons.Effects)
 }
 
-private data class TimelineTrackSpec(val code: String, val name: String, val color: Color, val sampleWidthDp: Int)
+private data class SecondaryTrackSpec(val code: String, val name: String, val color: Color)
 
-private val BlueprintTracks = listOf(
-    TimelineTrackSpec("V1", "Main Video", CutroomColors.TrackVideo, 210),
-    TimelineTrackSpec("V2", "Overlay", CutroomColors.TrackOverlay, 110),
-    TimelineTrackSpec("IMG", "Images / Logo", CutroomColors.TrackImage, 90),
-    TimelineTrackSpec("TXT", "Titles", CutroomColors.TrackText, 120),
-    TimelineTrackSpec("A1", "Original Audio", CutroomColors.TrackAudio, 210),
-    TimelineTrackSpec("A2", "Music", CutroomColors.TrackAudio, 180),
-    TimelineTrackSpec("A3", "Voiceover / SFX", CutroomColors.TrackAudio, 95)
+private val SecondaryTracks = listOf(
+    SecondaryTrackSpec("V2", "Overlay", CutroomColors.TrackOverlay),
+    SecondaryTrackSpec("IMG", "Images / Logo", CutroomColors.TrackImage),
+    SecondaryTrackSpec("TXT", "Titles", CutroomColors.TrackText),
+    SecondaryTrackSpec("A1", "Original Audio", CutroomColors.TrackAudio),
+    SecondaryTrackSpec("A2", "Music", CutroomColors.TrackAudio),
+    SecondaryTrackSpec("A3", "Voiceover / SFX", CutroomColors.TrackAudio)
 )
 
 @Composable
@@ -72,10 +91,85 @@ fun StudioScreen(
     projectName: String,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    var videoClips by remember { mutableStateOf<List<ImportedMediaClip>>(emptyList()) }
+    var selectedClipIndex by remember { mutableIntStateOf(0) }
     var isPlaying by remember { mutableStateOf(false) }
+    var positionMs by remember { mutableLongStateOf(0L) }
+    var durationMs by remember { mutableLongStateOf(0L) }
     var activeTool by remember { mutableStateOf<StudioTool?>(null) }
     var aspectRatio by remember { mutableStateOf("16:9") }
     var statusBanner by remember { mutableStateOf<String?>(null) }
+
+    val exoPlayer = remember(context) {
+        ExoPlayer.Builder(context).build().apply {
+            repeatMode = Player.REPEAT_MODE_OFF
+        }
+    }
+
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) {
+                    durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                } else if (state == Player.STATE_ENDED) {
+                    isPlaying = false
+                }
+            }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                selectedClipIndex = exoPlayer.currentMediaItemIndex.coerceAtLeast(0)
+                durationMs = exoPlayer.duration.coerceAtLeast(0L)
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose {
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+        }
+    }
+
+    LaunchedEffect(videoClips) {
+        if (videoClips.isEmpty()) {
+            exoPlayer.clearMediaItems()
+            positionMs = 0L
+            durationMs = 0L
+        } else {
+            exoPlayer.setMediaItems(videoClips.map { MediaItem.fromUri(it.uri) })
+            exoPlayer.prepare()
+            durationMs = videoClips.first().durationMs
+        }
+    }
+
+    LaunchedEffect(isPlaying, videoClips.size) {
+        while (isPlaying) {
+            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val d = exoPlayer.duration
+            if (d > 0L) durationMs = d
+            delay(100L)
+        }
+    }
+
+    val mediaPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            val imported = uris.map { uri ->
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                MediaMetadataHelper.inspect(context, uri)
+            }
+            videoClips = videoClips + imported
+            statusBanner = "Imported ${imported.size} clip(s)"
+        }
+    }
+
+    fun openMediaPicker() {
+        mediaPickerLauncher.launch(arrayOf("video/*"))
+    }
 
     Column(
         modifier = Modifier
@@ -100,25 +194,17 @@ fun StudioScreen(
                     Icon(imageVector = CutroomIcons.Back, contentDescription = "Back", tint = CutroomColors.TextPrimary, modifier = Modifier.size(20.dp))
                 }
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = projectName,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(text = projectName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(
-                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).clickable { statusBanner = "Undo ready (Phase 5)" },
-                    contentAlignment = Alignment.Center
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(CutroomColors.CharcoalElevated)
+                        .clickable { openMediaPicker() }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
                 ) {
-                    Icon(imageVector = CutroomIcons.Undo, contentDescription = "Undo", tint = CutroomColors.TextSecondary, modifier = Modifier.size(18.dp))
-                }
-                Box(
-                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).clickable { statusBanner = "Redo ready (Phase 5)" },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(imageVector = CutroomIcons.Redo, contentDescription = "Redo", tint = CutroomColors.TextSecondary, modifier = Modifier.size(18.dp))
+                    Text(text = "+ Import", color = CutroomColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
                 Box(
                     modifier = Modifier
@@ -137,53 +223,111 @@ fun StudioScreen(
                 .fillMaxWidth()
                 .weight(1f)
                 .background(CutroomColors.CanvasBlack)
-                .padding(16.dp)
         ) {
-            Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(text = "PREVIEW CANVAS ($aspectRatio)", color = CutroomColors.TextMuted, fontSize = 12.sp, letterSpacing = 1.5.sp)
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = statusBanner ?: "Non-destructive Media3 player mounts in Phase 4",
-                    color = CutroomColors.TextSecondary,
-                    fontSize = 12.sp
+            if (videoClips.isNotEmpty()) {
+                AndroidView(
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            useController = false
+                            player = exoPlayer
+                            setShutterBackgroundColor(android.graphics.Color.BLACK)
+                        }
+                    },
+                    update = { view ->
+                        if (view.player !== exoPlayer) view.player = exoPlayer
+                    },
+                    modifier = Modifier.fillMaxSize()
                 )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(CutroomColors.CharcoalSurface)
+                        .clickable { openMediaPicker() }
+                        .padding(horizontal = 24.dp, vertical = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(imageVector = CutroomIcons.ImportMedia, contentDescription = "Import Video", tint = CutroomColors.AccentGold, modifier = Modifier.size(28.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(text = "Tap to Import Video", color = CutroomColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(text = "Pick recordings from Movies/Cutroom or Gallery", color = CutroomColors.TextMuted, fontSize = 11.sp)
+                }
             }
             Surface(
-                modifier = Modifier.align(Alignment.TopEnd).clickable {
-                    aspectRatio = when (aspectRatio) { "16:9" -> "9:16"; "9:16" -> "1:1"; "1:1" -> "4:5"; else -> "16:9" }
-                },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+                    .clickable {
+                        aspectRatio = when (aspectRatio) { "16:9" -> "9:16"; "9:16" -> "1:1"; "1:1" -> "4:5"; else -> "16:9" }
+                    },
                 shape = RoundedCornerShape(8.dp),
                 color = CutroomColors.CharcoalElevated,
                 border = BorderStroke(1.dp, CutroomColors.BorderSubtle)
             ) {
                 Text(text = aspectRatio, color = CutroomColors.AccentGold, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
             }
+            statusBanner?.let { banner ->
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
+                    shape = RoundedCornerShape(50),
+                    color = CutroomColors.CharcoalSurface.copy(alpha = 0.9f)
+                ) {
+                    Text(text = banner, color = CutroomColors.TextPrimary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                }
+            }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(CutroomColors.CharcoalSurface)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(text = "00:00.0", color = CutroomColors.AccentGold, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            Box(
-                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(50)).background(CutroomColors.CharcoalElevated).clickable { isPlaying = !isPlaying },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (isPlaying) CutroomIcons.Pause else CutroomIcons.Play,
-                    contentDescription = "Play or Pause",
-                    tint = CutroomColors.TextPrimary,
-                    modifier = Modifier.size(18.dp)
+        Column(modifier = Modifier.fillMaxWidth().background(CutroomColors.CharcoalSurface).padding(horizontal = 14.dp, vertical = 6.dp)) {
+            if (videoClips.isNotEmpty() && durationMs > 0L) {
+                Slider(
+                    value = positionMs.coerceIn(0L, durationMs).toFloat(),
+                    onValueChange = { newPos ->
+                        positionMs = newPos.toLong()
+                        exoPlayer.seekTo(positionMs)
+                    },
+                    valueRange = 0f..durationMs.toFloat(),
+                    colors = SliderDefaults.colors(
+                        thumbColor = CutroomColors.AccentGold,
+                        activeTrackColor = CutroomColors.AccentGold,
+                        inactiveTrackColor = CutroomColors.CharcoalElevated
+                    ),
+                    modifier = Modifier.fillMaxWidth().height(26.dp)
                 )
             }
-            Text(text = "00:30.0", color = CutroomColors.TextMuted, fontSize = 12.sp)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(text = TimecodeFormatter.formatMs(positionMs), color = CutroomColors.AccentGold, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(CutroomColors.CharcoalElevated)
+                        .clickable {
+                            if (videoClips.isEmpty()) {
+                                openMediaPicker()
+                            } else if (exoPlayer.isPlaying) {
+                                exoPlayer.pause()
+                            } else {
+                                if (exoPlayer.playbackState == Player.STATE_ENDED) exoPlayer.seekTo(0, 0L)
+                                exoPlayer.play()
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) CutroomIcons.Pause else CutroomIcons.Play,
+                        contentDescription = "Play or Pause",
+                        tint = CutroomColors.TextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(text = TimecodeFormatter.formatMs(durationMs), color = CutroomColors.TextMuted, fontSize = 12.sp)
+            }
         }
 
         HorizontalDivider(color = CutroomColors.BorderSubtle)
@@ -191,7 +335,7 @@ fun StudioScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(215.dp)
+                .height(205.dp)
                 .background(CutroomColors.CharcoalBackground)
         ) {
             Column(
@@ -201,39 +345,74 @@ fun StudioScreen(
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                BlueprintTracks.forEach { track ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text(text = "V1", color = CutroomColors.AccentGold, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(34.dp))
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(CutroomColors.CharcoalSurface)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (videoClips.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxHeight().clickable { openMediaPicker() }.padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(text = "+ Import video clip to V1", color = CutroomColors.TextMuted, fontSize = 10.sp)
+                            }
+                        } else {
+                            videoClips.forEachIndexed { index, clip ->
+                                val selected = index == selectedClipIndex
+                                val widthDp = ((clip.durationMs / 1000L).coerceIn(4L, 40L) * 8).toInt().coerceIn(90, 260)
+                                Box(
+                                    modifier = Modifier
+                                        .width(widthDp.dp)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(CutroomColors.TrackVideo)
+                                        .border(if (selected) 1.5.dp else 0.dp, if (selected) CutroomColors.AccentGold else Color.Transparent, RoundedCornerShape(4.dp))
+                                        .clickable {
+                                            selectedClipIndex = index
+                                            exoPlayer.seekTo(index, 0L)
+                                            positionMs = 0L
+                                        }
+                                        .padding(horizontal = 8.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(
+                                        text = "${clip.displayName} (${TimecodeFormatter.formatMs(clip.durationMs)})",
+                                        color = CutroomColors.TextPrimary,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SecondaryTracks.forEach { track ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Text(text = track.code, color = CutroomColors.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(34.dp))
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(24.dp)
+                                .height(22.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(CutroomColors.CharcoalSurface)
-                                .padding(2.dp)
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.CenterStart
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(track.sampleWidthDp.dp)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(track.color.copy(alpha = 0.72f))
-                                    .padding(horizontal = 8.dp),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                Text(text = track.name, color = CutroomColors.TextPrimary, fontSize = 10.sp, maxLines = 1)
-                            }
+                            Text(text = track.name, color = CutroomColors.TextMuted.copy(alpha = 0.7f), fontSize = 9.sp)
                         }
                     }
                 }
             }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .width(2.dp)
-                    .fillMaxHeight()
-                    .background(CutroomColors.AccentGold)
-            )
         }
 
         activeTool?.let { tool ->
@@ -267,11 +446,7 @@ fun StudioScreen(
                         modifier = Modifier.size(19.dp)
                     )
                     Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = tool.label,
-                        color = if (selected) CutroomColors.AccentGold else CutroomColors.TextSecondary,
-                        style = MaterialTheme.typography.labelSmall
-                    )
+                    Text(text = tool.label, color = if (selected) CutroomColors.AccentGold else CutroomColors.TextSecondary, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }

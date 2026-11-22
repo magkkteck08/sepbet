@@ -10,3 +10,7 @@
 ## [0.3.0] - Phase 3
 - Built native Android MediaProjection ScreenRecordService with Android 14-16 foregroundServiceType="mediaProjection" compliance.
 - Added live Pause/Resume/Stop notification actions, draggable floating overlay controls, MediaStore MP4 output to Movies/Cutroom, and unit tests.
+
+## [0.4.0] - Phase 4
+- Added non-destructive SAF video import and MediaMetadataHelper in `:core:media`.
+- Mounted live Media3 ExoPlayer inside Studio preview canvas with custom scrubber, play/pause, timecode, and multi-clip V1 timeline.
