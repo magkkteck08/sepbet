@@ -2,3 +2,11 @@
 
 ## Phase 1
 - Scaffolded repository, Gradle 8.11.1 + AGP 8.9.1 + Kotlin 2.0.21 + Media3 1.5.1, baseline dark charcoal Compose shell, and smoke test.
+
+## Phase 2
+- Enabled Jetpack Compose across `:feature:home`, `:feature:recorder`, `:feature:editor`, and `:feature:projects` using zero new external dependencies.
+- Verified navigation routes and Studio toolbar specs via unit tests and offline Gradle build.
+
+## Phase 3
+- Implemented ScreenRecordService, RecordingConfig, RecordingStateManager, and DeviceRecordingCapabilities in `:core:recording`.
+- Wired RecorderScreen runtime permissions, MediaProjection consent launcher, and live recording controls.

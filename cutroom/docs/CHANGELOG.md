@@ -2,3 +2,11 @@
 
 ## [0.1.0] - Phase 1
 - Initialized 21-module Android project for Cutroom (`com.cutroom.studio`), API 36, Hilt, Compose, Room, Media3, and documentation.
+
+## [0.2.0] - Phase 2
+- Implemented dark charcoal Cutroom design system and lightweight custom vector icon set in `:core:design`.
+- Built 5-tab navigation shell (Home, Record, Studio, Projects, Settings) with real device storage readout and 7-track Studio workspace UI.
+
+## [0.3.0] - Phase 3
+- Built native Android MediaProjection ScreenRecordService with Android 14-16 foregroundServiceType="mediaProjection" compliance.
+- Added live Pause/Resume/Stop notification actions, draggable floating overlay controls, MediaStore MP4 output to Movies/Cutroom, and unit tests.
