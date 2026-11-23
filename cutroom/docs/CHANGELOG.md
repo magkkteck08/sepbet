@@ -26,3 +26,7 @@
 ## [0.7.0] - Phase 7
 - Built Colour Studio in `:core:rendering` with 12 manual controls, 10 editable presets, and Media3 GPU Effect builder.
 - Wired live preset chips, manual adjustment sliders, and real-time ExoPlayer GPU grading in StudioScreen.
+
+## [0.8.0] - Phase 8
+- Built Audio Studio in `:core:media` (AudioMixState, AudioMixEngine with auto-ducking, and VoiceoverRecorder).
+- Wired live A1 Original, A2 Music (SAF import), and A3 Voiceover (in-studio recording) playback and mixing in StudioScreen.

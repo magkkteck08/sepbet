@@ -26,3 +26,7 @@
 ## Phase 7
 - Implemented ColourGradeState, ColourPresets, and ColourEffectBuilder (Contrast, HslAdjustment, RgbAdjustment) with unit tests.
 - Connected live ColourStudioTray and Vignette/Fade preview overlays in `:feature:editor`.
+
+## Phase 8
+- Implemented multi-track audio mixing (A1/A2/A3) with synced ExoPlayer instances, Mute, Volume sliders, and Voiceover auto-ducking.
+- Added AudioMixEngineTest unit tests and verified offline debug build.

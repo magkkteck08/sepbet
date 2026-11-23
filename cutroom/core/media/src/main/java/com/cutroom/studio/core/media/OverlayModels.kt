@@ -29,6 +29,8 @@ data class ImageOverlayItem(
     val durationMs: Long = 4_000L,
     val scale: Float = 0.35f,
     val opacity: Float = 1.0f,
+    val xFraction: Float = 0.78f,
+    val yFraction: Float = 0.22f,
     val position: OverlayPosition = OverlayPosition.TOP_RIGHT,
     val animation: OverlayAnimation = OverlayAnimation.NONE
 ) {

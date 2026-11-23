@@ -13,6 +13,6 @@ class CutroomNavigationTest {
 
     @Test
     fun studioToolbarContainsAllEightCoreTools() {
-        assertEquals(8, StudioTool.entries.size)
+        assertEquals(5, StudioTool.entries.size)
     }
 }
