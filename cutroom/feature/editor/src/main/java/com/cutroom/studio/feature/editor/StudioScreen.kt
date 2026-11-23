@@ -33,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -92,6 +93,8 @@ import com.cutroom.studio.core.media.TimelineClip
 import com.cutroom.studio.core.media.TimelineEditorEngine
 import com.cutroom.studio.core.media.TimelineHistory
 import com.cutroom.studio.core.rendering.ExportAspectRatio
+import com.cutroom.studio.core.rendering.ExportHandle
+import com.cutroom.studio.core.rendering.ExportOutput
 import com.cutroom.studio.core.rendering.ExportResolution
 import com.cutroom.studio.core.rendering.VideoExportEngine
 import kotlinx.coroutines.delay
@@ -127,6 +130,9 @@ fun StudioScreen(
     var musicName by remember { mutableStateOf<String?>(null) }
     var musicVolume by remember { mutableStateOf(0.45f) }
     var isExporting by remember { mutableStateOf(false) }
+    var exportHandle by remember { mutableStateOf<ExportHandle?>(null) }
+    var exportProgress by remember { mutableIntStateOf(0) }
+    var lastExport by remember { mutableStateOf<ExportOutput?>(null) }
     var draftLoaded by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
@@ -237,6 +243,14 @@ fun StudioScreen(
             exoPlayer.prepare()
             positionMs = 0L
             durationMs = videoClips[targetIdx].effectiveDurationMs
+        }
+    }
+
+    LaunchedEffect(isExporting, exportHandle) {
+        while (isExporting && exportHandle != null) {
+            val p = exportHandle?.progressPercent() ?: -1
+            if (p >= 0) exportProgress = p
+            delay(150L)
         }
     }
 
@@ -704,23 +718,69 @@ fun StudioScreen(
                         StudioTool.EXPORT -> {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 ExportResolution.entries.forEach { res ->
-                                    CutroomOptionChip(res.label, exportResolution == res, onClick = { exportResolution = res })
+                                    CutroomOptionChip(res.label, exportResolution == res, onClick = { if (!isExporting) exportResolution = res })
                                 }
                                 Spacer(modifier = Modifier.weight(1f))
                                 Box(
                                     modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(if (isExporting) CutroomColors.CharcoalSurface else CutroomColors.AccentGold)
                                         .clickable(enabled = !isExporting) {
                                             isExporting = true
+                                            exportProgress = 0
+                                            lastExport = null
                                             statusBanner = "Exporting ${exportResolution.label}..."
-                                            VideoExportEngine.export(
+                                            exportHandle = VideoExportEngine.export(
                                                 context = context, clips = videoClips, textOverlays = textOverlays, imageOverlays = imageOverlays,
                                                 resolution = exportResolution, aspectRatio = aspectRatio, videoVolume = videoVolume, musicUri = musicUri, musicVolume = musicVolume,
-                                                onComplete = { path -> isExporting = false; activeTool = null; statusBanner = "Saved to $path" },
-                                                onError = { err -> isExporting = false; statusBanner = err }
+                                                onComplete = { out ->
+                                                    isExporting = false
+                                                    exportHandle = null
+                                                    exportProgress = 100
+                                                    lastExport = out
+                                                    statusBanner = "Saved to ${out.displayPath}"
+                                                },
+                                                onError = { err ->
+                                                    isExporting = false
+                                                    exportHandle = null
+                                                    statusBanner = err
+                                                }
                                             )
                                         }.padding(horizontal = 16.dp, vertical = 8.dp)
                                 ) {
-                                    Text(if (isExporting) "Saving..." else "Save MP4", color = if (isExporting) CutroomColors.TextMuted else CutroomColors.CanvasBlack, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(if (isExporting) "${exportProgress}%" else "Save MP4", color = if (isExporting) CutroomColors.AccentGold else CutroomColors.CanvasBlack, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (isExporting) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                LinearProgressIndicator(
+                                    progress = { (exportProgress / 100f).coerceIn(0f, 1f) },
+                                    color = CutroomColors.AccentGold,
+                                    trackColor = CutroomColors.CharcoalSurface,
+                                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp))
+                                )
+                            } else if (lastExport != null) {
+                                val exported = lastExport!!
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Text("Ready to post", color = CutroomColors.AccentGold, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                    CutroomOptionChip("Play", false, onClick = {
+                                        exported.contentUri?.let { uri ->
+                                            val playIntent = Intent(Intent.ACTION_VIEW).apply {
+                                                setDataAndType(uri, "video/mp4")
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            runCatching { context.startActivity(playIntent) }
+                                        }
+                                    })
+                                    CutroomOptionChip("Share", true, onClick = {
+                                        exported.contentUri?.let { uri ->
+                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "video/mp4"
+                                                putExtra(Intent.EXTRA_STREAM, uri)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            runCatching { context.startActivity(Intent.createChooser(shareIntent, "Share Video")) }
+                                        }
+                                    })
                                 }
                             }
                         }

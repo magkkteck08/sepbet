@@ -34,6 +34,7 @@ import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import com.cutroom.studio.core.media.ImageOverlayItem
@@ -45,6 +46,23 @@ import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+data class ExportOutput(
+    val displayPath: String,
+    val contentUri: Uri?
+)
+
+@OptIn(UnstableApi::class)
+class ExportHandle(private val transformer: Transformer) {
+    private val holder = ProgressHolder()
+    fun progressPercent(): Int {
+        val state = transformer.getProgress(holder)
+        return if (state == Transformer.PROGRESS_STATE_AVAILABLE) holder.progress.coerceIn(0, 100) else -1
+    }
+    fun cancel() {
+        runCatching { transformer.cancel() }
+    }
+}
 
 enum class ExportResolution(val label: String, val shortEdgePx: Int, val bitrateBps: Int) {
     HD_720("720p HD", 720, 7_500_000),
@@ -220,9 +238,9 @@ object VideoExportEngine {
         videoVolume: Float = 1.0f,
         musicUri: String? = null,
         musicVolume: Float = 0.45f,
-        onComplete: (String) -> Unit,
+        onComplete: (ExportOutput) -> Unit,
         onError: (String) -> Unit
-    ): Transformer? {
+    ): ExportHandle? {
         if (clips.isEmpty()) {
             onError("Import at least one video clip first")
             return null
@@ -293,9 +311,9 @@ object VideoExportEngine {
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     decodedImages.values.forEach { runCatching { it.recycle() } }
-                    val savedPath = saveToMoviesCutroom(context, cacheOut)
+                    val saved = saveToMoviesCutroom(context, cacheOut)
                     runCatching { cacheOut.delete() }
-                    if (savedPath != null) onComplete(savedPath) else onError("Could not save to Movies/Cutroom")
+                    if (saved != null) onComplete(saved) else onError("Could not save to Movies/Cutroom")
                 }
                 override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
                     decodedImages.values.forEach { runCatching { it.recycle() } }
@@ -306,10 +324,10 @@ object VideoExportEngine {
             .build()
 
         transformer.start(composition, cacheOut.absolutePath)
-        return transformer
+        return ExportHandle(transformer)
     }
 
-    private fun saveToMoviesCutroom(context: Context, sourceFile: File): String? {
+    private fun saveToMoviesCutroom(context: Context, sourceFile: File): ExportOutput? {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val fileName = "Cutroom_Ad_$stamp.mp4"
         return runCatching {
@@ -321,12 +339,12 @@ object VideoExportEngine {
                 }
                 val uri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return null
                 context.contentResolver.openOutputStream(uri)?.use { out -> sourceFile.inputStream().use { it.copyTo(out) } }
-                "Movies/Cutroom/$fileName"
+                ExportOutput("Movies/Cutroom/$fileName", uri)
             } else {
                 val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "Cutroom").apply { mkdirs() }
                 val dest = File(dir, fileName)
                 sourceFile.copyTo(dest, overwrite = true)
-                dest.absolutePath
+                ExportOutput(dest.absolutePath, Uri.fromFile(dest))
             }
         }.getOrNull()
     }
