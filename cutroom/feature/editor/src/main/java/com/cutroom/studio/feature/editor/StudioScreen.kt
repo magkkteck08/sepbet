@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
@@ -81,6 +82,8 @@ import androidx.media3.ui.PlayerView
 import com.cutroom.studio.core.design.CutroomColors
 import com.cutroom.studio.core.design.CutroomIcons
 import com.cutroom.studio.core.design.CutroomOptionChip
+import com.cutroom.studio.core.media.BrandKit
+import com.cutroom.studio.core.media.BrandKitStorage
 import com.cutroom.studio.core.media.DraftStorage
 import com.cutroom.studio.core.media.ImageOverlayItem
 import com.cutroom.studio.core.media.MediaMetadataHelper
@@ -135,6 +138,8 @@ fun StudioScreen(
     var lastExport by remember { mutableStateOf<ExportOutput?>(null) }
     var draftLoaded by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
+    var brandKit by remember { mutableStateOf(BrandKitStorage.load(context)) }
+    var showBrandKitDialog by remember { mutableStateOf(false) }
 
     val history = remember { TimelineHistory<List<TimelineClip>>() }
     var historyVersion by remember { mutableIntStateOf(0) }
@@ -302,6 +307,16 @@ fun StudioScreen(
             musicName = meta.displayName
             activeTool = StudioTool.MUSIC
             statusBanner = "Music: ${meta.displayName}"
+        }
+    }
+
+    val brandLogoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            val meta = MediaMetadataHelper.inspect(context, uri)
+            brandKit = brandKit.copy(logoUri = uri.toString(), logoName = meta.displayName)
+            BrandKitStorage.save(context, brandKit)
+            statusBanner = "Brand logo saved"
         }
     }
 
@@ -659,6 +674,23 @@ fun StudioScreen(
                                     textOverlays = textOverlays + item; selectedTextId = item.id; selectedImageId = null; draftText = item.text
                                     statusBanner = "Text added at ${TimecodeFormatter.formatMs(positionMs)} (scrub & tap End Here)"
                                 })
+                                CutroomOptionChip("+ Brand CTA", false, onClick = {
+                                    pausePlayback()
+                                    if (brandKit.ctaText.isBlank()) {
+                                        showBrandKitDialog = true
+                                    } else {
+                                        val item = TextOverlayItem(
+                                            text = brandKit.ctaText,
+                                            startMs = positionMs,
+                                            durationMs = defaultRemainingDurationMs(positionMs),
+                                            style = brandKit.style,
+                                            fontFamily = brandKit.fontFamily
+                                        )
+                                        textOverlays = textOverlays + item; selectedTextId = item.id; selectedImageId = null; draftText = item.text
+                                        statusBanner = "Brand CTA added at ${TimecodeFormatter.formatMs(positionMs)}"
+                                    }
+                                })
+                                CutroomOptionChip("Edit Kit", false, onClick = { pausePlayback(); showBrandKitDialog = true })
                                 CutroomOptionChip(activeTxt?.style?.label ?: "Style", false, onClick = { pausePlayback(); selectedTextId?.let { id -> textOverlays = textOverlays.map { if (it.id == id) it.copy(style = it.style.next()) else it } } })
                                 CutroomOptionChip(activeTxt?.fontFamily?.label ?: "Font", false, onClick = { pausePlayback(); selectedTextId?.let { id -> textOverlays = textOverlays.map { if (it.id == id) it.copy(fontFamily = it.fontFamily.next()) else it } } })
                                 CutroomOptionChip("Start Here", false, onClick = { pausePlayback(); selectedTextId?.let { id -> textOverlays = textOverlays.map { if (it.id == id) it.copy(startMs = positionMs, durationMs = (it.endMs - positionMs).coerceAtLeast(1_000L)) else it }; statusBanner = "Start set ${TimecodeFormatter.formatMs(positionMs)}" } })
@@ -682,6 +714,24 @@ fun StudioScreen(
                             val activeImg = imageOverlays.firstOrNull { it.id == selectedImageId }
                             Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 CutroomOptionChip("+ Add Image", true, onClick = { pausePlayback(); imagePicker.launch(arrayOf("image/*")) })
+                                CutroomOptionChip("+ Brand Logo", false, onClick = {
+                                    pausePlayback()
+                                    val uri = brandKit.logoUri
+                                    if (uri.isNullOrBlank()) {
+                                        showBrandKitDialog = true
+                                    } else {
+                                        val item = ImageOverlayItem(
+                                            uri = uri,
+                                            displayName = brandKit.logoName ?: "Brand Logo",
+                                            startMs = positionMs,
+                                            durationMs = defaultRemainingDurationMs(positionMs),
+                                            scale = 0.28f
+                                        )
+                                        imageOverlays = imageOverlays + item; selectedImageId = item.id; selectedTextId = null
+                                        statusBanner = "Brand logo added at ${TimecodeFormatter.formatMs(positionMs)}"
+                                    }
+                                })
+                                CutroomOptionChip("Edit Kit", false, onClick = { pausePlayback(); showBrandKitDialog = true })
                                 CutroomOptionChip("Start Here", false, onClick = { pausePlayback(); selectedImageId?.let { id -> imageOverlays = imageOverlays.map { if (it.id == id) it.copy(startMs = positionMs, durationMs = (it.endMs - positionMs).coerceAtLeast(1_000L)) else it }; statusBanner = "Start set ${TimecodeFormatter.formatMs(positionMs)}" } })
                                 CutroomOptionChip("End Here", false, onClick = { pausePlayback(); selectedImageId?.let { id -> imageOverlays = imageOverlays.map { if (it.id == id) it.copy(durationMs = (positionMs - it.startMs).coerceAtLeast(1_000L)) else it }; selectedImageId = null; statusBanner = "Image locked to ${TimecodeFormatter.formatMs(positionMs)}" } })
                                 CutroomOptionChip("Delete", false, onClick = { pausePlayback(); selectedImageId?.let { id -> imageOverlays = imageOverlays.filterNot { it.id == id }; selectedImageId = null } })
@@ -807,5 +857,63 @@ fun StudioScreen(
                 }
             }
         }
+    }
+    if (showBrandKitDialog) {
+        var kitCta by remember(brandKit) { mutableStateOf(brandKit.ctaText) }
+        var kitStyle by remember(brandKit) { mutableStateOf(brandKit.style) }
+        var kitFont by remember(brandKit) { mutableStateOf(brandKit.fontFamily) }
+        AlertDialog(
+            onDismissRequest = { showBrandKitDialog = false },
+            containerColor = CutroomColors.CharcoalElevated,
+            title = { Text("Brand Kit", color = CutroomColors.AccentGold, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = kitCta,
+                        onValueChange = { kitCta = it },
+                        placeholder = { Text("Default CTA (e.g. @yourbrand)", color = CutroomColors.TextMuted, fontSize = 12.sp) },
+                        singleLine = false, maxLines = 2,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = CutroomColors.TextPrimary,
+                            unfocusedTextColor = CutroomColors.TextPrimary,
+                            focusedBorderColor = CutroomColors.AccentGold,
+                            unfocusedBorderColor = CutroomColors.BorderSubtle
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CutroomOptionChip("Style: ${kitStyle.label}", false, onClick = { kitStyle = kitStyle.next() })
+                        CutroomOptionChip("Font: ${kitFont.label}", false, onClick = { kitFont = kitFont.next() })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CutroomOptionChip(if (brandKit.logoUri == null) "Pick Logo" else "Change Logo", true, onClick = { brandLogoPicker.launch(arrayOf("image/*")) })
+                        if (brandKit.logoUri != null) {
+                            CutroomOptionChip("Remove", false, onClick = {
+                                brandKit = brandKit.copy(logoUri = null, logoName = null)
+                                BrandKitStorage.save(context, brandKit)
+                            })
+                        }
+                    }
+                    brandKit.logoName?.let { name ->
+                        Text("Logo: $name", color = CutroomColors.TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            },
+            confirmButton = {
+                Box(
+                    modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(CutroomColors.AccentGold).clickable {
+                        brandKit = brandKit.copy(ctaText = kitCta.trim(), style = kitStyle, fontFamily = kitFont)
+                        BrandKitStorage.save(context, brandKit)
+                        showBrandKitDialog = false
+                        statusBanner = "Brand Kit saved"
+                    }.padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text("Save Kit", color = CutroomColors.CanvasBlack, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Text("Cancel", color = CutroomColors.TextSecondary, fontSize = 12.sp, modifier = Modifier.clickable { showBrandKitDialog = false }.padding(horizontal = 10.dp, vertical = 8.dp))
+            }
+        )
     }
 }

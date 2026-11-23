@@ -5,6 +5,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+data class DraftSummary(
+    val projectName: String,
+    val clipCount: Int,
+    val textCount: Int,
+    val imageCount: Int,
+    val hasMusic: Boolean,
+    val lastModifiedMs: Long
+)
+
 data class StudioDraft(
     val clips: List<TimelineClip> = emptyList(),
     val textOverlays: List<TextOverlayItem> = emptyList(),
@@ -26,6 +35,7 @@ object DraftStorage {
     fun save(context: Context, projectName: String, draft: StudioDraft) {
         runCatching {
             val root = JSONObject().apply {
+                put("projectName", projectName)
                 put("aspectRatioName", draft.aspectRatioName)
                 put("videoVolume", draft.videoVolume.toDouble())
                 put("musicUri", draft.musicUri ?: JSONObject.NULL)
@@ -79,6 +89,24 @@ object DraftStorage {
             }
             fileFor(context, projectName).writeText(root.toString())
         }
+    }
+
+    fun listDrafts(context: Context): List<DraftSummary> {
+        val dir = File(context.filesDir, "drafts")
+        val files = dir.listFiles { f -> f.isFile && f.name.startsWith("draft_") && f.name.endsWith(".json") } ?: return emptyList()
+        return files.mapNotNull { file ->
+            runCatching {
+                val root = JSONObject(file.readText())
+                val clips = root.optJSONArray("clips")?.length() ?: 0
+                val texts = root.optJSONArray("textOverlays")?.length() ?: 0
+                val imgs = root.optJSONArray("imageOverlays")?.length() ?: 0
+                val hasMusic = !root.isNull("musicUri") && root.optString("musicUri").isNotBlank()
+                if (clips == 0 && texts == 0 && imgs == 0 && !hasMusic) return@mapNotNull null
+                val fallbackName = file.name.removePrefix("draft_").removeSuffix(".json")
+                val name = root.optString("projectName", fallbackName).ifBlank { fallbackName }
+                DraftSummary(name, clips, texts, imgs, hasMusic, file.lastModified())
+            }.getOrNull()
+        }.sortedByDescending { it.lastModifiedMs }
     }
 
     fun clear(context: Context, projectName: String) {

@@ -35,6 +35,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.cutroom.studio.core.design.CutroomColors
 import com.cutroom.studio.core.design.CutroomIcons
+import com.cutroom.studio.feature.editor.DraftsHomeScreen
 import com.cutroom.studio.feature.editor.StudioScreen
 import com.cutroom.studio.feature.home.HomeScreen
 import com.cutroom.studio.feature.projects.ProjectsScreen
@@ -60,7 +61,7 @@ fun CutroomApp() {
         navController.navigate(dest.route) {
             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
-            restoreState = true
+            restoreState = dest != CutroomDestination.PROJECTS
         }
     }
 
@@ -102,7 +103,7 @@ fun CutroomApp() {
                 )
             }
             composable(CutroomDestination.PROJECTS.route) {
-                ProjectsScreen(onOpenProject = ::openStudio)
+                DraftsHomeScreen(onOpenProject = ::openStudio)
             }
             composable(CutroomDestination.SETTINGS.route) {
                 SettingsScreen()
